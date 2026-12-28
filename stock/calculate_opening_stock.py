@@ -142,7 +142,9 @@ def load_xlsx(path: Path):
         if "xl/sharedStrings.xml" in names:
             shared_root = ET.fromstring(archive.read("xl/sharedStrings.xml"))
             for item in shared_root.findall("m:si", NS):
-                shared_strings.append("".join(t.text or "" for t in item.findall(".//m:t", NS)))
+                shared_strings.append(
+                    "".join(t.text or "" for t in item.findall(".//m:t", NS))
+                )
 
         workbook_root = ET.fromstring(archive.read("xl/workbook.xml"))
         rels_root = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
@@ -159,7 +161,11 @@ def load_xlsx(path: Path):
         target = relationships.get(rel_id)
         if not target:
             raise ValueError(f"مسیر شیت اول در فایل پیدا نشد: {path.name}")
-        sheet_path = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join("xl", target))
+        sheet_path = (
+            target.lstrip("/")
+            if target.startswith("/")
+            else posixpath.normpath(posixpath.join("xl", target))
+        )
         if sheet_path not in names:
             raise ValueError(f"فایل XML شیت پیدا نشد ({sheet_path}) در {path.name}")
 
@@ -218,14 +224,24 @@ def replace_numeric_cell(xml_bytes: bytes, cell_ref: str, value: Decimal) -> byt
     if match:
         opening, body, closing = match.groups()
         if re.search(rb"<f(?:\s|>)", body):
-            raise ValueError(f"سلول {cell_ref} فرمول دارد؛ برای جلوگیری از تخریب فرمول متوقف شد.")
+            raise ValueError(
+                f"سلول {cell_ref} فرمول دارد؛ برای جلوگیری از تخریب فرمول متوقف شد."
+            )
         value_pattern = re.compile(rb"(<v(?:\s[^>]*)?>)(.*?)(</v>)", re.DOTALL)
         value_match = value_pattern.search(body)
         if value_match:
-            body = value_pattern.sub(lambda m: m.group(1) + number + m.group(3), body, count=1)
+            body = value_pattern.sub(
+                lambda m: m.group(1) + number + m.group(3), body, count=1
+            )
         else:
             body += b"<v>" + number + b"</v>"
-        return xml_bytes[:match.start()] + opening + body + closing + xml_bytes[match.end():]
+        return (
+            xml_bytes[: match.start()]
+            + opening
+            + body
+            + closing
+            + xml_bytes[match.end() :]
+        )
 
     # Handle a self-closing but existing cell, if Excel omitted its empty value node.
     self_closing = re.compile(
@@ -236,12 +252,18 @@ def replace_numeric_cell(xml_bytes: bytes, cell_ref: str, value: Decimal) -> byt
     if match:
         tag = match.group(0)
         tag = tag[:-2] + b"><v>" + number + b"</v></c>"
-        return xml_bytes[:match.start()] + tag + xml_bytes[match.end():]
+        return xml_bytes[: match.start()] + tag + xml_bytes[match.end() :]
 
     raise ValueError(f"سلول {cell_ref} در XML فایل موجود نیست؛ فایل تغییری نکرد.")
 
 
-def save_xlsx_with_updated_cells(source: Path, target: Path, sheet_path: str, original_xml: bytes, updates: dict[int, Decimal]):
+def save_xlsx_with_updated_cells(
+    source: Path,
+    target: Path,
+    sheet_path: str,
+    original_xml: bytes,
+    updates: dict[int, Decimal],
+):
     updated_xml = original_xml
     for row_number, quantity in updates.items():
         updated_xml = replace_numeric_cell(updated_xml, f"D{row_number}", quantity)
@@ -249,7 +271,9 @@ def save_xlsx_with_updated_cells(source: Path, target: Path, sheet_path: str, or
     target.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(source, "r") as src, zipfile.ZipFile(target, "w") as dst:
         for info in src.infolist():
-            data = updated_xml if info.filename == sheet_path else src.read(info.filename)
+            data = (
+                updated_xml if info.filename == sheet_path else src.read(info.filename)
+            )
             dst.writestr(info, data)
 
 
@@ -277,17 +301,22 @@ def main():
     parser = argparse.ArgumentParser(
         description="محاسبه موجودی ابتدای دوره از روی موجودی فعلی، حواله خروج و رسید ورود"
     )
-    parser.add_argument("--date", default="1405/07/01", help="تاریخ شمسی هدف؛ پیش‌فرض 1405/07/01")
     parser.add_argument(
-        "--exclude-cutoff-day", action="store_true",
+        "--date", default="1405/07/01", help="تاریخ شمسی هدف؛ پیش‌فرض 1405/07/01"
+    )
+    parser.add_argument(
+        "--exclude-cutoff-day",
+        action="store_true",
         help="اسناد خود روز تاریخ هدف را لحاظ نکن؛ پیش‌فرض، روز هدف هم لحاظ می‌شود.",
     )
     parser.add_argument(
-        "--exclude-undated", action="store_true",
+        "--exclude-undated",
+        action="store_true",
         help="ردیف‌های سندی که تاریخ خالی دارند از محاسبه کنار گذاشته شوند.",
     )
     parser.add_argument(
-        "--output-dir", default=None,
+        "--output-dir",
+        default=None,
         help="مسیر پوشه خروجی؛ پیش‌فرض پوشه‌ای کنار اسکریپت است.",
     )
     args = parser.parse_args()
@@ -345,7 +374,9 @@ def main():
             if not code:
                 continue
             if code in item_rows:
-                raise ValueError(f"کد کالای تکراری {code} در فایل {filename}؛ محاسبه متوقف شد.")
+                raise ValueError(
+                    f"کد کالای تکراری {code} در فایل {filename}؛ محاسبه متوقف شد."
+                )
             current_qty = to_decimal(row_value(row, cols["qty"]))
             item_rows[code] = {
                 "row_number": row["row_number"],
@@ -407,44 +438,65 @@ def main():
             }
 
             if warehouse_id not in WAREHOUSES:
-                exceptions.append({**base_exception, "وضعیت": "کد انبار در نگاشت سه فایل موجودی تعریف نشده؛ اعمال نشد"})
+                exceptions.append(
+                    {
+                        **base_exception,
+                        "وضعیت": "کد انبار در نگاشت سه فایل موجودی تعریف نشده؛ اعمال نشد",
+                    }
+                )
                 continue
             if not code:
-                exceptions.append({**base_exception, "وضعیت": "کد کالا خالی است؛ اعمال نشد"})
+                exceptions.append(
+                    {**base_exception, "وضعیت": "کد کالا خالی است؛ اعمال نشد"}
+                )
                 continue
             try:
                 quantity = to_decimal(raw_qty)
             except ValueError as exc:
-                exceptions.append({**base_exception, "وضعیت": f"مقدار نامعتبر؛ اعمال نشد: {exc}"})
+                exceptions.append(
+                    {**base_exception, "وضعیت": f"مقدار نامعتبر؛ اعمال نشد: {exc}"}
+                )
                 continue
 
             stats = movement_stats[warehouse_id]
+
+            # if not raw_date:
+            #     stats[f"{movement_type}_rows_undated"] += 1
+            #     undated_is_included = include_undated
+            #     exceptions.append({
+            #         **base_exception,
+            #         "وضعیت": (
+            #             "تاریخ خالی؛ با فرض اینکه فایل اسناد از تاریخ شروع به بعد استخراج شده، لحاظ شد"
+            #             if undated_is_included else "تاریخ خالی؛ به درخواست کاربر از محاسبه کنار گذاشته شد"
+            #         ),
+            #     })
+            #     if not undated_is_included:
+            #         continue
+            # else:
+            #     try:
+            #         status = get_date_status(raw_date, cutoff, inclusive)
+            #     except ValueError as exc:
+            #         exceptions.append({**base_exception, "وضعیت": f"تاریخ نامعتبر؛ اعمال نشد: {exc}"})
+            #         continue
+            #     if status == "before_cutoff":
+            #         stats[f"{movement_type}_rows_before_cutoff"] += 1
+            #         continue
+
             if not raw_date:
                 stats[f"{movement_type}_rows_undated"] += 1
-                undated_is_included = include_undated
-                exceptions.append({
-                    **base_exception,
-                    "وضعیت": (
-                        "تاریخ خالی؛ با فرض اینکه فایل اسناد از تاریخ شروع به بعد استخراج شده، لحاظ شد"
-                        if undated_is_included else "تاریخ خالی؛ به درخواست کاربر از محاسبه کنار گذاشته شد"
-                    ),
-                })
-                if not undated_is_included:
-                    continue
-            else:
-                try:
-                    status = get_date_status(raw_date, cutoff, inclusive)
-                except ValueError as exc:
-                    exceptions.append({**base_exception, "وضعیت": f"تاریخ نامعتبر؛ اعمال نشد: {exc}"})
-                    continue
-                if status == "before_cutoff":
-                    stats[f"{movement_type}_rows_before_cutoff"] += 1
-                    continue
+                exceptions.append(
+                    {**base_exception, "وضعیت": "تاریخ خالی؛ سند در محاسبه لحاظ شد"}
+                )
 
             item = stocks[warehouse_id]["items"].get(code)
             if item is None:
                 stats[f"unmatched_{movement_type}_rows"] += 1
-                exceptions.append({**base_exception, "وضعیت": "کد کالا در فایل موجودی این انبار پیدا نشد؛ خودکار اعمال نشد"})
+                exceptions.append(
+                    {
+                        **base_exception,
+                        "وضعیت": "کد کالا در فایل موجودی این انبار پیدا نشد؛ خودکار اعمال نشد",
+                    }
+                )
                 continue
 
             if is_issue:
@@ -460,7 +512,11 @@ def main():
     process_movements(receipt_book, receipt_cols, "receipt")
 
     date_tag = f"{cutoff[0]:04d}-{cutoff[1]:02d}-{cutoff[2]:02d}"
-    output_dir = Path(args.output_dir).expanduser() if args.output_dir else BASE_DIR / f"output_opening_{date_tag}"
+    output_dir = (
+        Path(args.output_dir).expanduser()
+        if args.output_dir
+        else BASE_DIR / f"output_opening_{date_tag}"
+    )
     output_dir = output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -474,58 +530,95 @@ def main():
             updates[item["row_number"]] = opening_qty
             if opening_qty < 0:
                 negative_items += 1
-            detail_rows.append({
-                "کد انبار": warehouse_id,
-                "فایل موجودی": stock["filename"],
-                "کد کالا": code,
-                "نام کالا": item["name"],
-                "واحد": item["unit"],
-                "موجودی فعلی": decimal_text(item["current_qty"]),
-                "مقدار حواله خروج افزوده‌شده": decimal_text(item["issue_qty"]),
-                "مقدار رسید ورود کسرشده": decimal_text(item["receipt_qty"]),
-                "موجودی ابتدای دوره": decimal_text(opening_qty),
-                "تعداد ردیف حواله": item["issue_rows"],
-                "تعداد ردیف رسید": item["receipt_rows"],
-            })
+            detail_rows.append(
+                {
+                    "کد انبار": warehouse_id,
+                    "فایل موجودی": stock["filename"],
+                    "کد کالا": code,
+                    "نام کالا": item["name"],
+                    "واحد": item["unit"],
+                    "موجودی فعلی": decimal_text(item["current_qty"]),
+                    "مقدار حواله خروج افزوده‌شده": decimal_text(item["issue_qty"]),
+                    "مقدار رسید ورود کسرشده": decimal_text(item["receipt_qty"]),
+                    "موجودی ابتدای دوره": decimal_text(opening_qty),
+                    "تعداد ردیف حواله": item["issue_rows"],
+                    "تعداد ردیف رسید": item["receipt_rows"],
+                }
+            )
 
-        output_file = output_dir / f"{Path(stock['filename']).stem}_opening_{date_tag}.xlsx"
+        output_file = (
+            output_dir / f"{Path(stock['filename']).stem}_opening_{date_tag}.xlsx"
+        )
         save_xlsx_with_updated_cells(
-            BASE_DIR / stock["filename"], output_file,
-            stock["book"]["sheet_path"], stock["book"]["sheet_xml"], updates,
+            BASE_DIR / stock["filename"],
+            output_file,
+            stock["book"]["sheet_path"],
+            stock["book"]["sheet_xml"],
+            updates,
         )
 
         stats = movement_stats[warehouse_id]
-        summary_rows.append({
-            "کد انبار": warehouse_id,
-            "فایل ورودی": stock["filename"],
-            "تعداد اقلام موجودی": stock["item_count"],
-            "تعداد ردیف حواله اعمال‌شده": stats["issue_rows_included"],
-            "تعداد ردیف رسید اعمال‌شده": stats["receipt_rows_included"],
-            "تعداد حواله با تاریخ خالی": stats["issue_rows_undated"],
-            "تعداد رسید با تاریخ خالی": stats["receipt_rows_undated"],
-            "تعداد حواله قبل از تاریخ هدف": stats["issue_rows_before_cutoff"],
-            "تعداد رسید قبل از تاریخ هدف": stats["receipt_rows_before_cutoff"],
-            "حواله با کد کالای ناموجود": stats["unmatched_issue_rows"],
-            "رسید با کد کالای ناموجود": stats["unmatched_receipt_rows"],
-            "تعداد اقلام با موجودی منفی محاسبه‌شده": negative_items,
-            "فایل خروجی": output_file.name,
-        })
+        summary_rows.append(
+            {
+                "کد انبار": warehouse_id,
+                "فایل ورودی": stock["filename"],
+                "تعداد اقلام موجودی": stock["item_count"],
+                "تعداد ردیف حواله اعمال‌شده": stats["issue_rows_included"],
+                "تعداد ردیف رسید اعمال‌شده": stats["receipt_rows_included"],
+                "تعداد حواله با تاریخ خالی": stats["issue_rows_undated"],
+                "تعداد رسید با تاریخ خالی": stats["receipt_rows_undated"],
+                "تعداد حواله قبل از تاریخ هدف": stats["issue_rows_before_cutoff"],
+                "تعداد رسید قبل از تاریخ هدف": stats["receipt_rows_before_cutoff"],
+                "حواله با کد کالای ناموجود": stats["unmatched_issue_rows"],
+                "رسید با کد کالای ناموجود": stats["unmatched_receipt_rows"],
+                "تعداد اقلام با موجودی منفی محاسبه‌شده": negative_items,
+                "فایل خروجی": output_file.name,
+            }
+        )
 
     write_csv(
         output_dir / "خلاصه_محاسبه.csv",
-        list(summary_rows[0].keys()), summary_rows,
+        list(summary_rows[0].keys()),
+        summary_rows,
     )
     write_csv(
         output_dir / "جزئیات_محاسبه_هر_کالا.csv",
-        list(detail_rows[0].keys()), detail_rows,
+        list(detail_rows[0].keys()),
+        detail_rows,
     )
-    exception_fields = ["نوع سند", "شماره سند", "ردیف فایل", "کد انبار", "تاریخ", "کد کالا", "نام کالا", "مقدار", "وضعیت"]
-    write_csv(output_dir / "مغایرت_و_موارد_نیازمند_بررسی.csv", exception_fields, exceptions)
+    exception_fields = [
+        "نوع سند",
+        "شماره سند",
+        "ردیف فایل",
+        "کد انبار",
+        "تاریخ",
+        "کد کالا",
+        "نام کالا",
+        "مقدار",
+        "وضعیت",
+    ]
+    write_csv(
+        output_dir / "مغایرت_و_موارد_نیازمند_بررسی.csv", exception_fields, exceptions
+    )
 
     print("\nمحاسبه تمام شد.")
     print(f"تاریخ هدف: {args.date}")
-    print("مبنای تاریخ: " + ("شامل روز هدف (موجودی قبل از گردش‌های همان روز)" if inclusive else "بعد از روز هدف"))
-    print("ردیف‌های بدون تاریخ: " + ("لحاظ شده‌اند؛ لطفاً گزارش مغایرت را بررسی کنید." if include_undated else "لحاظ نشده‌اند."))
+    print(
+        "مبنای تاریخ: "
+        + (
+            "شامل روز هدف (موجودی قبل از گردش‌های همان روز)"
+            if inclusive
+            else "بعد از روز هدف"
+        )
+    )
+    print(
+        "ردیف‌های بدون تاریخ: "
+        + (
+            "لحاظ شده‌اند؛ لطفاً گزارش مغایرت را بررسی کنید."
+            if include_undated
+            else "لحاظ نشده‌اند."
+        )
+    )
     print(f"\nپوشه خروجی: {output_dir}")
     for row in summary_rows:
         print(
@@ -536,7 +629,9 @@ def main():
             f"{row['رسید با کد کالای ناموجود']} رسید | "
             f"موجودی منفی: {row['تعداد اقلام با موجودی منفی محاسبه‌شده']}"
         )
-    print("\nگزارش‌ها: خلاصه_محاسبه.csv، جزئیات_محاسبه_هر_کالا.csv، مغایرت_و_موارد_نیازمند_بررسی.csv")
+    print(
+        "\nگزارش‌ها: خلاصه_محاسبه.csv، جزئیات_محاسبه_هر_کالا.csv، مغایرت_و_موارد_نیازمند_بررسی.csv"
+    )
     print("فایل‌های اصلی تغییر نکرده‌اند.")
 
 
