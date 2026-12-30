@@ -33,6 +33,8 @@ WAREHOUSES = {
 }
 ISSUE_FILE = "حواله خروج انبار ها.xlsx"
 RECEIPT_FILE = "رسید انبار همه انبارها.xlsx"
+PRICE_FILE_4 = "4.xlsx"
+PRICE_FILE_15 = "15.xlsx"
 
 MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 DOC_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -211,6 +213,56 @@ def header_columns(rows, required_headers, filename):
     return result
 
 
+def load_price_map(path: Path, amount_header: str):
+    """Load item prices by global item code; flag conflicting duplicate rows."""
+    book = load_xlsx(path)
+    cols = header_columns(
+        book["rows"],
+        {"code": "کدکالا", "name": "نام کالا", "amount": amount_header},
+        path.name,
+    )
+    prices = {}
+    conflicts = {}
+    for row in book["rows"][1:]:
+        code = normalize_code(row_value(row, cols["code"]))
+        if not code:
+            continue
+        raw_amount = row_value(row, cols["amount"])
+        if raw_amount is None or not str(raw_amount).strip():
+            continue
+        name = str(row_value(row, cols["name"])).strip()
+        try:
+            amount = to_decimal(raw_amount)
+        except ValueError as exc:
+            conflicts[code] = {
+                "name": name,
+                "row": row["row_number"],
+                "amount1": str(raw_amount),
+                "amount2": "",
+                "status": f"مبلغ قیمت نامعتبر در {path.name}: {exc}",
+            }
+            prices.pop(code, None)
+            continue
+        if code in conflicts:
+            continue
+        if code in prices and prices[code]["amount"] != amount:
+            conflicts[code] = {
+                "name": name or prices[code]["name"],
+                "row": row["row_number"],
+                "amount1": decimal_text(prices[code]["amount"]),
+                "amount2": decimal_text(amount),
+                "status": f"برای این کد در فایل {path.name} چند مبلغ متفاوت ثبت شده؛ قیمت اعمال نشد",
+            }
+            prices.pop(code, None)
+            continue
+        prices[code] = {
+            "amount": amount,
+            "name": name,
+            "row": row["row_number"],
+        }
+    return prices, conflicts
+
+
 def replace_numeric_cell(xml_bytes: bytes, cell_ref: str, value: Decimal) -> bytes:
     """Change one numeric <v> without reserializing the whole worksheet XML."""
     ref = re.escape(cell_ref.encode("ascii"))
@@ -356,18 +408,54 @@ def append_initial_quantity_column(xml_bytes: bytes, data_rows) -> bytes:
 
 
 
+def append_price_column(xml_bytes: bytes, price_updates: dict[int, Decimal]) -> bytes:
+    header_style = _cell_style(xml_bytes, "F1")
+    header = (
+        b'<c r="G1"'
+        + header_style
+        + ' t="inlineStr"><is><t>قیمت</t></is></c>'.encode("utf-8")
+    )
+    updated = _append_cell_to_row(xml_bytes, 1, header)
+
+    for row_number, amount in sorted(price_updates.items()):
+        style = _cell_style(xml_bytes, f"F{row_number}")
+        cell = (
+            f'<c r="G{row_number}"'.encode("ascii")
+            + style
+            + b"><v>"
+            + decimal_text(amount).encode("ascii")
+            + b"</v></c>"
+        )
+        updated = _append_cell_to_row(updated, row_number, cell)
+
+    updated = re.sub(rb'ref="A1:F(\\d+)"', rb'ref="A1:G\\1"', updated)
+    new_col = b'<col min="7" max="7" width="18" customWidth="1"/>'
+    if re.search(rb'<cols\\b', updated):
+        updated = re.sub(rb'</cols>', new_col + b'</cols>', updated, count=1)
+    else:
+        updated = re.sub(
+            rb'(<sheetData\\b)',
+            lambda m: b'<cols>' + new_col + b'</cols>' + m.group(1),
+            updated,
+            count=1,
+        )
+    return updated
+
+
 def save_xlsx_with_updated_cells(
     source: Path,
     target: Path,
     sheet_path: str,
     original_xml: bytes,
     updates: dict[int, Decimal],
+    price_updates: dict[int, Decimal],
 ):
     updated_xml = append_initial_quantity_column(original_xml, updates.keys())
     for row_number, quantity in updates.items():
         updated_xml = replace_numeric_cell(
             updated_xml, f"D{row_number}", quantity
         )
+    updated_xml = append_price_column(updated_xml, price_updates)
 
     target.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(source, "r") as src, zipfile.ZipFile(target, "w") as dst:
@@ -499,6 +587,60 @@ def main():
         }
 
     exceptions = []
+    prices_4, price_conflicts_4 = load_price_map(
+        BASE_DIR / "prices" / PRICE_FILE_4, "ریال"
+    )
+    prices_15, price_conflicts_15 = load_price_map(
+        BASE_DIR / "prices" / PRICE_FILE_15, "ریال کل"
+    )
+    conflicted_codes = set(price_conflicts_4) | set(price_conflicts_15)
+    price_map = {}
+    for code in set(prices_4) | set(prices_15):
+        if code in conflicted_codes:
+            continue
+        amount_4 = prices_4.get(code, {}).get("amount")
+        amount_15 = prices_15.get(code, {}).get("amount")
+        if amount_4 is not None and amount_15 is not None and amount_4 != amount_15:
+            conflicted_codes.add(code)
+            exceptions.append({
+                "نوع سند": "مغایرت قیمت",
+                "شماره سند": "prices/4.xlsx و prices/15.xlsx",
+                "ردیف فایل": "",
+                "کد انبار": "",
+                "تاریخ": "",
+                "کد کالا": code,
+                "نام کالا": prices_4[code]["name"] or prices_15[code]["name"],
+                "مقدار": "",
+                "وضعیت": "مبلغ ستون «ریال» در فایل 4.xlsx با مبلغ ستون «ریال کل» در فایل 15.xlsx متفاوت است؛ قیمت درج نشد",
+                "منبع قیمت ۱": "prices/4.xlsx - ریال",
+                "مبلغ منبع ۱": decimal_text(amount_4),
+                "منبع قیمت ۲": "prices/15.xlsx - ریال کل",
+                "مبلغ منبع ۲": decimal_text(amount_15),
+            })
+        elif amount_4 is not None or amount_15 is not None:
+            price_map[code] = amount_4 if amount_4 is not None else amount_15
+
+    for source_name, source_conflicts in (
+        (f"prices/{PRICE_FILE_4}", price_conflicts_4),
+        (f"prices/{PRICE_FILE_15}", price_conflicts_15),
+    ):
+        for code, conflict in source_conflicts.items():
+            exceptions.append({
+                "نوع سند": "مغایرت قیمت",
+                "شماره سند": source_name,
+                "ردیف فایل": conflict["row"],
+                "کد انبار": "",
+                "تاریخ": "",
+                "کد کالا": code,
+                "نام کالا": conflict["name"],
+                "مقدار": "",
+                "وضعیت": conflict["status"],
+                "منبع قیمت ۱": source_name,
+                "مبلغ منبع ۱": conflict["amount1"],
+                "منبع قیمت ۲": source_name,
+                "مبلغ منبع ۲": conflict["amount2"],
+            })
+
     movement_stats = {
         wid: {
             "issue_rows_included": 0,
@@ -625,10 +767,13 @@ def main():
     detail_rows = []
     for warehouse_id, stock in stocks.items():
         updates = {}
+        price_updates = {}
         negative_items = 0
         for code, item in stock["items"].items():
             opening_qty = item["current_qty"] + item["issue_qty"] - item["receipt_qty"]
             updates[item["row_number"]] = opening_qty
+            if code in price_map:
+                price_updates[item["row_number"]] = price_map[code]
             if opening_qty < 0:
                 negative_items += 1
             detail_rows.append(
@@ -656,6 +801,7 @@ def main():
             stock["book"]["sheet_path"],
             stock["book"]["sheet_xml"],
             updates,
+            price_updates,
         )
 
         stats = movement_stats[warehouse_id]
@@ -697,6 +843,10 @@ def main():
         "نام کالا",
         "مقدار",
         "وضعیت",
+        "منبع قیمت ۱",
+        "مبلغ منبع ۱",
+        "منبع قیمت ۲",
+        "مبلغ منبع ۲",
     ]
     write_csv(
         output_dir / "مغایرت_و_موارد_نیازمند_بررسی.csv", exception_fields, exceptions
