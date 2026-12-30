@@ -296,7 +296,7 @@ def append_initial_quantity_column(xml_bytes: bytes, data_rows) -> bytes:
     header = (
         b'<c r="F1"'
         + header_style
-        + b' t="inlineStr"><is><t>تعداد اولیه</t></is></c>'
+        + ' t="inlineStr"><is><t>تعداد اولیه</t></is></c>'.encode("utf-8")
     )
 
     updated = _append_cell_to_row(xml_bytes, 1, header)
