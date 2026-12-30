@@ -257,6 +257,105 @@ def replace_numeric_cell(xml_bytes: bytes, cell_ref: str, value: Decimal) -> byt
     raise ValueError(f"سلول {cell_ref} در XML فایل موجود نیست؛ فایل تغییری نکرد.")
 
 
+def _cell_style(xml_bytes: bytes, cell_ref: str) -> bytes:
+    ref = re.escape(cell_ref.encode("ascii"))
+    match = re.search(
+        rb'<c\b(?=[^>]*\br="' + ref + rb'")[^>]*>',
+        xml_bytes,
+    )
+    if not match:
+        return b""
+
+    style = re.search(rb'\bs="([^"]+)"', match.group(0))
+    return b' s="' + style.group(1) + b'"' if style else b""
+
+
+def _append_cell_to_row(xml_bytes: bytes, row_number: int, cell_xml: bytes) -> bytes:
+    row_ref = str(row_number).encode("ascii")
+    pattern = re.compile(
+        rb'(<row\b(?=[^>]*\br="' + row_ref + rb'")[^>]*>)(.*?)(</row>)',
+        re.DOTALL,
+    )
+    match = pattern.search(xml_bytes)
+
+    if not match:
+        raise ValueError(f"ردیف {row_number} در فایل Excel پیدا نشد.")
+
+    return (
+        xml_bytes[:match.start()]
+        + match.group(1)
+        + match.group(2)
+        + cell_xml
+        + match.group(3)
+        + xml_bytes[match.end():]
+    )
+
+
+def append_initial_quantity_column(xml_bytes: bytes, data_rows) -> bytes:
+    header_style = _cell_style(xml_bytes, "A1")
+    header = (
+        b'<c r="F1"'
+        + header_style
+        + b' t="inlineStr"><is><t>تعداد اولیه</t></is></c>'
+    )
+
+    updated = _append_cell_to_row(xml_bytes, 1, header)
+
+    for row_number in sorted(data_rows):
+        old_ref = f"D{row_number}".encode("ascii")
+        new_ref = f"F{row_number}".encode("ascii")
+
+        pattern = re.compile(
+            rb'<c\b(?=[^>]*\br="' + old_ref + rb'")[^>]*(?:/>|>.*?</c>)',
+            re.DOTALL,
+        )
+        match = pattern.search(xml_bytes)
+
+        if not match:
+            raise ValueError(f"سلول D{row_number} پیدا نشد.")
+
+        copied_cell = re.sub(
+            rb'\br="' + old_ref + rb'"',
+            b'r="' + new_ref + b'"',
+            match.group(0),
+            count=1,
+        )
+
+        updated = _append_cell_to_row(updated, row_number, copied_cell)
+
+    updated = re.sub(
+        rb'ref="A1:E(\d+)"',
+        rb'ref="A1:F\1"',
+        updated,
+    )
+
+    new_col = b'<col min="6" max="6" width="18" customWidth="1"/>'
+
+    if re.search(rb'<cols\b', updated):
+        updated = re.sub(rb'</cols>', new_col + b'</cols>', updated, count=1)
+    else:
+        updated = re.sub(
+            rb'(<sheetData\b)',
+            lambda m: b'<cols>' + new_col + b'</cols>' + m.group(1),
+            updated,
+            count=1,
+        )
+
+    return updated
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 def save_xlsx_with_updated_cells(
     source: Path,
     target: Path,
@@ -264,9 +363,11 @@ def save_xlsx_with_updated_cells(
     original_xml: bytes,
     updates: dict[int, Decimal],
 ):
-    updated_xml = original_xml
+    updated_xml = append_initial_quantity_column(original_xml, updates.keys())
     for row_number, quantity in updates.items():
-        updated_xml = replace_numeric_cell(updated_xml, f"D{row_number}", quantity)
+        updated_xml = replace_numeric_cell(
+            updated_xml, f"D{row_number}", quantity
+        )
 
     target.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(source, "r") as src, zipfile.ZipFile(target, "w") as dst:
