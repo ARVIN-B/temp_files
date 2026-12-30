@@ -428,13 +428,13 @@ def append_price_column(xml_bytes: bytes, price_updates: dict[int, Decimal]) -> 
         )
         updated = _append_cell_to_row(updated, row_number, cell)
 
-    updated = re.sub(rb'ref="A1:F(\\d+)"', rb'ref="A1:G\\1"', updated)
+    updated = re.sub(rb'ref="A1:F(\d+)"', rb'ref="A1:G\1"', updated)
     new_col = b'<col min="7" max="7" width="18" customWidth="1"/>'
-    if re.search(rb'<cols\\b', updated):
+    if re.search(rb'<cols\b', updated):
         updated = re.sub(rb'</cols>', new_col + b'</cols>', updated, count=1)
     else:
         updated = re.sub(
-            rb'(<sheetData\\b)',
+            rb'(<sheetData\b)',
             lambda m: b'<cols>' + new_col + b'</cols>' + m.group(1),
             updated,
             count=1,
